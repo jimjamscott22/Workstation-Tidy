@@ -98,6 +98,36 @@ class TuiTests(TuiFixture, unittest.IsolatedAsyncioTestCase):
             await pilot.press("space")
             self.assertEqual(app.selected, set())
 
+    async def test_file_browser_cleans_only_the_selected_file(self):
+        from workstation_tidy.tui.screens import FilesScreen, PreviewScreen, RunScreen
+
+        sibling = self.cache / "keep.png"
+        sibling.write_bytes(b"keep")
+        app = self.app()
+        async with app.run_test(size=(110, 30)) as pilot:
+            await self.scanned(pilot)
+            await pilot.press("f")
+            await self.settle(pilot)
+            self.assertIsInstance(app.screen, FilesScreen)
+            await pilot.press("enter")
+            await self.settle(pilot)
+            self.assertEqual(app.screen.query_one("DataTable").row_count, 2)
+            await pilot.press("space", "backspace")
+            await self.settle(pilot)
+            await pilot.press("p")
+            await self.settle(pilot)
+            self.assertIsInstance(app.screen, PreviewScreen)
+            body = str(app.screen.query_one("#body").render())
+            self.assertIn("normal/fixture.png", body)
+            self.assertNotIn("keep.png", body)
+            await pilot.click("#clean")
+            await pilot.press(*"CLEAN", "enter")
+            await self.settle(pilot)
+            self.assertIsInstance(app.screen, RunScreen)
+            self.assertEqual(app.screen.result_code, 0)
+        self.assertFalse(self.file.exists())
+        self.assertEqual(sibling.read_bytes(), b"keep")
+
     async def test_dry_run_preview_shows_operation_without_changes(self):
         from workstation_tidy.tui.screens import PreviewScreen
 

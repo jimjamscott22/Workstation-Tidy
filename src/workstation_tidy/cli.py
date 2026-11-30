@@ -19,6 +19,7 @@ from .common import (
     split_detail,
 )
 from .config import Profile, config_path, load_profile, state_path
+from .files import is_selectable, list_entries, snapshot_files
 from .handlers import Handler
 from .models import Candidate, TidyError
 from .safety import process_view
@@ -84,6 +85,23 @@ def parser() -> argparse.ArgumentParser:
             )
         if name == "show":
             sub.add_argument("target", help="Stable target ID or exact absolute path from scan")
+            sub.add_argument(
+                "--files",
+                nargs="?",
+                const=Path(),
+                type=Path,
+                metavar="DIRECTORY",
+                help="List entries in the target or a directory relative to it",
+            )
+        if name == "clean":
+            sub.add_argument("--target", help="Select one target by ID or exact absolute path")
+            sub.add_argument(
+                "--file",
+                action="append",
+                type=Path,
+                metavar="PATH",
+                help="Select a file relative to --target (desktop caches only, repeatable)",
+            )
     return root
 
 
@@ -122,20 +140,66 @@ def selection(text: str, count: int) -> list[int]:
     return indices
 
 
-def interactive_clean(candidates: list[Candidate], profile: Profile, dry_run: bool) -> int:
+def find_candidate(candidates: list[Candidate], target: str) -> Candidate:
+    for candidate in candidates:
+        if candidate.target.id == target or str(candidate.target.path) == target:
+            return candidate
+    raise TidyError("Target not found; use scan to list IDs and paths")
+
+
+def show_files(candidate: Candidate, directory: Path, as_json: bool) -> None:
+    entries = list_entries(candidate, directory)
+    if as_json:
+        report(
+            {
+                "target": candidate.target.id,
+                "directory": directory.as_posix(),
+                "entries": [
+                    {
+                        "path": entry.path.as_posix(),
+                        "kind": entry.kind,
+                        "logical_bytes": entry.logical_bytes,
+                        "allocated_bytes": entry.allocated_bytes,
+                        "modified": entry.modified,
+                        "selectable": is_selectable(candidate, entry),
+                    }
+                    for entry in entries
+                ],
+            },
+            True,
+        )
+        return
+    print(f"{safe(candidate.target.path / directory)}")
+    if not entries:
+        print("Empty directory.")
+    for entry in entries:
+        size = human(entry.logical_bytes) if entry.kind == "file" else "—"
+        selectable = " · selectable" if is_selectable(candidate, entry) else ""
+        print(
+            f"{entry.kind:9} {size:>11}  {safe(entry.path.as_posix())}  "
+            f"({modified_text(entry.modified)}{selectable})"
+        )
+
+
+def interactive_clean(
+    candidates: list[Candidate], profile: Profile, dry_run: bool, *, explicit: bool = False
+) -> int:
     interactive = sys.stdin.isatty() and sys.stdout.isatty()
     if not interactive and not dry_run:
         raise TidyError(
             "Cleanup requires an interactive terminal. Use scan --json or clean --dry-run for reporting."
         )
-    display(candidates)
-    if interactive:
+    if not explicit:
+        display(candidates)
+    if explicit:
+        selected = candidates
+    elif interactive:
         indices = selection(
             input("Select target numbers (none preselected; Enter cancels): "), len(candidates)
         )
+        selected = [candidates[i] for i in indices]
     else:
-        indices = [i for i, c in enumerate(candidates) if c.eligible]
-    selected = [candidates[i] for i in indices]
+        selected = [c for c in candidates if c.eligible]
     if not selected:
         print("No targets selected; nothing changed.")
         return 0
@@ -146,6 +210,10 @@ def interactive_clean(candidates: list[Candidate], profile: Profile, dry_run: bo
     for candidate, operation, skip in preflight_selected(selected, profile, view):
         print(f"\n{safe(candidate.target.id)}: {safe(candidate.target.path)}")
         print(safe(candidate.target.consequence))
+        if candidate.files:
+            print(f"Selected files ({len(candidate.files)}):")
+            for entry in candidate.files:
+                print(f"  {safe(entry.path.as_posix())}")
         if operation is not None:
             print("Operation: " + safe(operation))
             eligible.append(candidate)
@@ -194,10 +262,13 @@ def launch_tui(profile: Profile, dry_run: bool, config: Path) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = parser().parse_args(argv)
+    root = parser()
+    args = root.parse_args(argv)
     if not args.command:
-        parser().print_help()
+        root.print_help()
         return 0
+    if args.command == "clean" and args.file and not args.target:
+        root.error("clean --file requires --target")
     try:
         check_environment(args.command)
         profile = load_profile(args.profile, args.config)
@@ -235,6 +306,8 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     for result in run.get("results", []):
                         print(safe(f"  {result['outcome']}: {result['path']} — {result['reason']}"))
+                        for file in result.get("files", []):
+                            print(f"    {safe(file)}")
             return 0
         if args.command == "doctor":
             view = process_view()
@@ -258,14 +331,10 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if view.errors or errors else 0
         candidates, errors = collect(profile)
         if args.command == "show":
-            matched = [
-                c
-                for c in candidates
-                if c.target.id == args.target or str(c.target.path) == args.target
-            ]
-            if not matched:
-                raise TidyError("Target not found; use scan to list IDs and paths")
-            candidate = matched[0]
+            candidate = find_candidate(candidates, args.target)
+            if args.files is not None:
+                show_files(candidate, args.files, args.json)
+                return 0
             value = candidate.to_dict()
             project, marker = split_detail(candidate.target.detail)
             value["project"] = project or None
@@ -305,6 +374,11 @@ def main(argv: list[str] | None = None) -> int:
         if errors:
             for error in errors:
                 print("Warning: " + safe(error), file=sys.stderr)
+        if args.target:
+            candidate = find_candidate(candidates, args.target)
+            if args.file:
+                candidate = snapshot_files(candidate, args.file)
+            return interactive_clean([candidate], profile, args.dry_run, explicit=True)
         return interactive_clean(candidates, profile, args.dry_run)
     except (TidyError, OSError, ValueError) as exc:
         if getattr(args, "json", False):

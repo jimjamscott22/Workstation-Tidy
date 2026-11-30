@@ -18,6 +18,7 @@ Kind = Literal[
     "frontend_cache",
 ]
 Outcome = Literal["cleaned", "partial", "failed", "skipped", "interrupted"]
+EntryKind = Literal["directory", "file", "link", "other", "mount"]
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,17 @@ class Measurement:
     newest_mtime: float | None = None
 
 
+@dataclass(frozen=True)
+class FileEntry:
+    path: Path
+    kind: EntryKind
+    logical_bytes: int
+    allocated_bytes: int
+    modified: float
+    identity: tuple[int, ...]
+    links: int
+
+
 @dataclass
 class Candidate:
     target: Target
@@ -46,9 +58,11 @@ class Candidate:
     identity: tuple[int, int] | None
     eligible: bool
     reason: str
+    files: tuple[FileEntry, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         value = asdict(self)
+        value.pop("files")
         value["target"]["path"] = str(self.target.path)
         return value
 
