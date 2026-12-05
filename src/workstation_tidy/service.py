@@ -7,6 +7,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 
 from .config import Profile
+from .files import remaining_files
 from .handlers import Handler
 from .models import Candidate, Outcome, Result, TidyError
 from .safety import ProcessView, process_view
@@ -80,7 +81,10 @@ def clean(
             else:
                 result = clean_one(candidate, handler, processes)
                 interrupted = result.outcome == "interrupted"
-            run["results"].append(asdict(result))
+            recorded = asdict(result)
+            if candidate.files:
+                recorded["files"] = [entry.path.as_posix() for entry in candidate.files]
+            run["results"].append(recorded)
             run["status"] = "interrupted" if interrupted else "running"
             store.save(run)
             if on_result is not None:
@@ -109,10 +113,11 @@ def clean_one(
     before = candidate.size.allocated_bytes
     try:
         command = handler.preflight(candidate, processes())
-        fresh = inspect(target)
-        if not fresh.eligible:
-            raise TidyError(fresh.reason)
-        before = fresh.size.allocated_bytes
+        if not candidate.files:
+            fresh = inspect(target)
+            if not fresh.eligible:
+                raise TidyError(fresh.reason)
+            before = fresh.size.allocated_bytes
     except KeyboardInterrupt:
         return Result(
             target.id,
@@ -136,8 +141,13 @@ def clean_one(
         reason = "Interrupted; completed deletions cannot be undone"
     except (OSError, TidyError) as exc:
         reason = f"Cleanup stopped: {exc}"
+    removed_any = False
     try:
-        if target.path.exists():
+        if candidate.files:
+            count, after = remaining_files(candidate)
+            payload = count > 0
+            removed_any = count < len(candidate.files)
+        elif target.path.exists():
             remaining = inspect(target)
             after = remaining.size.allocated_bytes if not remaining.size.errors else None
             payload = handler.has_payload(target) if after is not None else True
@@ -152,7 +162,7 @@ def clean_one(
             before,
             None,
         )
-    except OSError as exc:
+    except (OSError, TidyError) as exc:
         return Result(
             target.id,
             str(target.path),
@@ -167,9 +177,11 @@ def clean_one(
     elif code == 0 and after is not None and not payload:
         outcome = "cleaned"
         reason = (
-            "Verified no supported payload remains; cache metadata/empty directories may remain"
+            "Verified selected files are absent"
+            if candidate.files
+            else "Verified no supported payload remains; cache metadata/empty directories may remain"
         )
-    elif after is not None and after < before:
+    elif removed_any or (not candidate.files and after is not None and after < before):
         outcome = "partial"
         reason = (
             reason

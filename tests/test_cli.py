@@ -75,6 +75,105 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("regenerated", json.loads(out)["target"]["consequence"])
 
+    def test_show_lists_file_metadata_without_following_links(self):
+        (self.cache / "link").symlink_to(self.home, target_is_directory=True)
+        code, out, _ = self.run_cli(["show", "thumbnails", "--files", "normal", "--json"])
+        self.assertEqual(code, 0)
+        entries = {entry["path"]: entry for entry in json.loads(out)["entries"]}
+        self.assertEqual(entries["normal/fixture.png"]["logical_bytes"], self.file.stat().st_size)
+        self.assertEqual(entries["normal/link"]["kind"], "link")
+        self.assertEqual(self.run_cli(["show", "thumbnails", "--files", "normal/link"])[0], 1)
+
+    def test_clean_exact_file_leaves_other_files_and_records_selection(self):
+        from workstation_tidy.storage import Store
+
+        state = self.home / "state"
+        other = self.cache / "other.png"
+        other.write_bytes(b"keep")
+
+        def fixture_clean(candidates, profile, store):
+            return real_clean(candidates, profile, store, processes=ProcessView)
+
+        with (
+            patch("workstation_tidy.cli.process_view", return_value=ProcessView()),
+            patch("workstation_tidy.cli.state_path", return_value=state),
+            patch("workstation_tidy.cli.clean", side_effect=fixture_clean),
+        ):
+            args = ["clean", "--target", "thumbnails", "--file", "normal/fixture.png"]
+            code, out, err = self.run_cli([*args, "--dry-run"])
+            self.assertEqual(code, 0, err)
+            self.assertIn("normal/fixture.png", out)
+            self.assertTrue(self.file.exists())
+            self.assertFalse(state.exists())
+            code, out, err = self.run_cli(args, tty=True, answers=["CLEAN"])
+        self.assertEqual(code, 0, (out, err))
+        self.assertFalse(self.file.exists())
+        self.assertEqual(other.read_bytes(), b"keep")
+        result = Store(state).read()[0]["results"][0]
+        self.assertEqual(result["files"], ["normal/fixture.png"])
+
+    def test_exact_file_replaced_after_preview_blocks_entire_selection(self):
+        from workstation_tidy.storage import Store
+
+        other = self.cache / "other.png"
+        other.write_bytes(b"original")
+        state = self.home / "state"
+
+        def changed_after_preview(candidates, profile, store):
+            replacement = self.cache / "replacement.png"
+            replacement.write_bytes(b"replacement")
+            replacement.replace(other)
+            return real_clean(candidates, profile, store, processes=ProcessView)
+
+        with (
+            patch("workstation_tidy.cli.process_view", return_value=ProcessView()),
+            patch("workstation_tidy.cli.state_path", return_value=state),
+            patch("workstation_tidy.cli.clean", side_effect=changed_after_preview),
+        ):
+            args = [
+                "clean",
+                "--target",
+                "thumbnails",
+                "--file",
+                "normal/fixture.png",
+                "--file",
+                "normal/other.png",
+            ]
+            code, out, err = self.run_cli(args, tty=True, answers=["CLEAN"])
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn("Selected file changed", out)
+        self.assertEqual(other.read_bytes(), b"replacement")
+        self.assertTrue(self.file.exists())
+        self.assertEqual(Store(state).read()[0]["results"][0]["outcome"], "skipped")
+
+    def test_exact_file_rejects_traversal_and_directories(self):
+        for path in ("../config.toml", str(self.file), "normal"):
+            with self.subTest(path=path):
+                args = ["clean", "--target", "thumbnails", "--file", path, "--dry-run"]
+                code, _, err = self.run_cli(args)
+                self.assertEqual(code, 1, err)
+        self.assertTrue(self.file.exists())
+
+    def test_imager_file_listing_marks_only_the_download_selectable(self):
+        from workstation_tidy.config import CACHE_PATHS
+
+        with self.config.open("a") as config:
+            config.write(f'imager="~/{CACHE_PATHS["imager"]}"\n')
+        imager = self.home / CACHE_PATHS["imager"]
+        metadata = imager / "oslistcache1"
+        metadata.mkdir(parents=True)
+        (metadata / "list.json").write_text("[]")
+        (imager / "lastdownload.cache").write_bytes(b"download")
+
+        code, out, err = self.run_cli(["show", "imager", "--files", "--json"])
+        self.assertEqual(code, 0, err)
+        entries = {entry["path"]: entry for entry in json.loads(out)["entries"]}
+        self.assertTrue(entries["lastdownload.cache"]["selectable"])
+        self.assertFalse(entries["oslistcache1"]["selectable"])
+
+        args = ["clean", "--target", "imager", "--file", "oslistcache1/list.json", "--dry-run"]
+        self.assertEqual(self.run_cli(args)[0], 1)
+
     def test_noninteractive_cleanup_refused(self):
         code, _, err = self.run_cli(["clean"])
         self.assertEqual(code, 1)
