@@ -20,6 +20,7 @@ from .config import (
     TOOL_CACHE_DIRS,
     Profile,
 )
+from .files import THUMBNAIL_DIRS, check_selected_file, check_selected_files, open_directory
 from .models import Candidate, Target, TidyError
 from .safety import (
     ProcessView,
@@ -76,6 +77,12 @@ class Handler:
             check_launchers(target.path, self.profile.home)
         if target.kind == "uv":
             cache_link_check(target.path, self.profile.home)
+        if candidate.files:
+            check_selected_files(candidate)
+            return [
+                "internal:unlink-selected-cache-files",
+                *(str(target.path / entry.path) for entry in candidate.files),
+            ]
         return self.preview(target)
 
     def check_layout(self, target: Target) -> None:
@@ -120,7 +127,7 @@ class Handler:
         elif target.kind == "cargo":
             self.check_cargo(path, names)
         elif target.kind == "thumbnails":
-            if not names <= {"normal", "large", "x-large", "xx-large", "fail"}:
+            if not names <= THUMBNAIL_DIRS:
                 raise TidyError("Unrecognized thumbnail cache layout")
             for current, dirs, files in os.walk(path, followlinks=False):
                 if (
@@ -350,6 +357,13 @@ class Handler:
     def execute(self, candidate: Candidate, command: list[str]) -> int:
         validate_identity(candidate)
         self.check_layout(candidate.target)
+        if candidate.files:
+            check_selected_files(candidate)
+            for entry in candidate.files:
+                with open_directory(candidate, entry.path.parent) as fd:
+                    check_selected_file(candidate, entry, fd)
+                    os.unlink(entry.path.name, dir_fd=fd)
+            return 0
         if candidate.target.kind in {"thumbnails", "imager"}:
             self.unlink_desktop(candidate)
             return 0

@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import shutil
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from rich.text import Text
@@ -12,6 +13,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, RichLog, Select, Static
+from textual.worker import get_current_worker
 
 from ..common import (
     collect,
@@ -22,8 +24,9 @@ from ..common import (
     safe,
     split_detail,
 )
+from ..files import can_select_files, is_selectable, list_entries, select_files
 from ..handlers import Handler
-from ..models import Candidate, TidyError
+from ..models import Candidate, FileEntry, TidyError
 
 if TYPE_CHECKING:
     from .app import TidyApp
@@ -74,6 +77,7 @@ class TidyScreen(Screen):
 class ScanScreen(TidyScreen):
     BINDINGS = [
         Binding("space", "toggle_candidate", "Select"),
+        Binding("f", "files", "Files"),
         Binding("p", "preview", "Preview / clean"),
         Binding("r", "rescan", "Rescan"),
         Binding("d", "doctor", "Doctor"),
@@ -327,6 +331,11 @@ class ScanScreen(TidyScreen):
             return
         self.app.push_screen(PreviewScreen(chosen))
 
+    def action_files(self) -> None:
+        candidate = self.current()
+        if candidate is not None:
+            self.app.push_screen(FilesScreen(candidate))
+
     def action_doctor(self) -> None:
         self.app.push_screen(InfoScreen("Doctor", doctor_report))
 
@@ -335,6 +344,134 @@ class ScanScreen(TidyScreen):
 
     def action_config(self) -> None:
         self.app.push_screen(InfoScreen("Config", config_report))
+
+
+class FilesScreen(TidyScreen):
+    BINDINGS = [
+        Binding("space", "toggle", "Select file"),
+        Binding("backspace", "parent", "Parent directory"),
+        Binding("p", "preview", "Preview files"),
+        Binding("escape", "back", "Back"),
+    ]
+    DEFAULT_CSS = """
+    FilesScreen DataTable { height: 1fr; }
+    FilesScreen #location, FilesScreen #file-status { height: auto; padding: 0 1; }
+    """
+
+    def __init__(self, candidate: Candidate):
+        super().__init__()
+        self.candidate = candidate
+        self.directory = Path()
+        self.entries: dict[str, FileEntry] = {}
+        self.selected: dict[Path, FileEntry] = {}
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        yield Static(id="location")
+        yield DataTable(cursor_type="row", zebra_stripes=True)
+        yield Static(id="file-status")
+        yield Footer()
+
+    def on_mount(self) -> None:
+        table = self.query_one(DataTable)
+        table.add_column("", key="selection", width=1)
+        table.add_columns("Name", "Type", "Size", "Modified")
+        table.focus()
+        self.open_directory(Path())
+
+    def open_directory(self, directory: Path) -> None:
+        table = self.query_one(DataTable)
+        table.clear()
+        table.loading = True
+        self.entries.clear()
+        self.directory = directory
+        self.query_one("#location", Static).update(plain(self.candidate.target.path / directory))
+        self.query_one("#file-status", Static).update("Loading directory…")
+        self.load_directory(directory)
+
+    @work(thread=True, exclusive=True, group="files")
+    def load_directory(self, directory: Path) -> None:
+        entries = []
+        error = None
+        try:
+            entries = list_entries(self.candidate, directory)
+        except (TidyError, OSError) as exc:
+            error = str(exc)
+        if not get_current_worker().is_cancelled:
+            self.app.call_from_thread(self.show_entries, directory, entries, error)
+
+    def show_entries(self, directory: Path, entries: list[FileEntry], error: str | None) -> None:
+        if self.directory != directory or not self.is_mounted:
+            return
+        table = self.query_one(DataTable)
+        table.loading = False
+        for entry in entries:
+            name = entry.path.name
+            self.entries[name] = entry
+            table.add_row(
+                self.mark(entry),
+                plain(name),
+                entry.kind,
+                human(entry.logical_bytes) if entry.kind == "file" else "—",
+                modified_text(entry.modified),
+                key=name,
+            )
+        self.update_file_status(error)
+
+    def mark(self, entry: FileEntry) -> str:
+        if entry.path in self.selected:
+            return "☑"
+        return "☐" if is_selectable(self.candidate, entry) else ""
+
+    def update_file_status(self, error: str | None = None) -> None:
+        if error is not None:
+            message = f"Could not list directory: {error}"
+        else:
+            message = f"{len(self.entries):,} entries · Enter opens a directory"
+        if can_select_files(self.candidate):
+            message += f" · {len(self.selected):,} files selected"
+        else:
+            message += " · Read-only browsing"
+        self.query_one("#file-status", Static).update(plain(message))
+
+    @on(DataTable.RowSelected)
+    def open_row(self, event: DataTable.RowSelected) -> None:
+        entry = self.entries.get(event.row_key.value or "")
+        if entry is not None and entry.kind == "directory":
+            self.open_directory(entry.path)
+
+    def action_toggle(self) -> None:
+        table = self.query_one(DataTable)
+        if not table.row_count:
+            return
+        key = table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
+        entry = self.entries.get(key or "")
+        if entry is None:
+            return
+        if entry.path in self.selected:
+            del self.selected[entry.path]
+        elif is_selectable(self.candidate, entry):
+            self.selected[entry.path] = entry
+        else:
+            self.notify("Individual cleanup is unavailable for this entry.", severity="warning")
+            return
+        table.update_cell(entry.path.name, "selection", self.mark(entry))
+        self.update_file_status()
+
+    def action_parent(self) -> None:
+        if self.directory.parts:
+            self.open_directory(self.directory.parent)
+
+    def action_preview(self) -> None:
+        try:
+            chosen = select_files(self.candidate, self.selected.values())
+        except TidyError as exc:
+            self.notify(safe(exc), severity="warning", markup=False)
+            return
+        self.app.push_screen(PreviewScreen([chosen]))
+
+    def action_back(self) -> None:
+        self.app.pop_screen()
 
 
 class PreviewScreen(TidyScreen):
@@ -388,6 +525,10 @@ class PreviewScreen(TidyScreen):
             text.append(f"  {human(candidate.size.allocated_bytes)}\n")
             text.append(f"     {safe(target.path)}\n")
             text.append(f"     {safe(target.consequence)}\n", "italic")
+            if candidate.files:
+                text.append(f"     Selected files ({len(candidate.files)})\n", "bold")
+                for entry in candidate.files:
+                    text.append(f"       {safe(entry.path.as_posix())}\n")
             if operation is not None:
                 text.append(f"     Operation: {safe(operation)}\n\n")
             else:
@@ -423,6 +564,7 @@ class PreviewScreen(TidyScreen):
     def clean_pressed(self) -> None:
         eligible = list(self.eligible)
         total = sum(c.size.allocated_bytes for c in eligible)
+        file_count = sum(len(c.files) for c in eligible)
 
         def confirmed(ok: bool | None) -> None:
             if ok:
@@ -430,7 +572,7 @@ class PreviewScreen(TidyScreen):
             else:
                 self.notify("Cancelled; nothing changed.")
 
-        self.app.push_screen(ConfirmModal(len(eligible), total), confirmed)
+        self.app.push_screen(ConfirmModal(len(eligible), total, file_count), confirmed)
 
 
 class ConfirmModal(ModalScreen[bool]):
@@ -445,15 +587,19 @@ class ConfirmModal(ModalScreen[bool]):
     ConfirmModal Button { margin-right: 2; }
     """
 
-    def __init__(self, count: int, total: int):
+    def __init__(self, count: int, total: int, file_count: int = 0):
         super().__init__()
         self.count = count
         self.total = total
+        self.file_count = file_count
 
     def compose(self) -> ComposeResult:
+        scope = (
+            f"{self.file_count} selected file(s)" if self.file_count else f"{self.count} target(s)"
+        )
         with Vertical(id="dialog"):
             yield Label(
-                f"Permanently clean {self.count} target(s), about {human(self.total)}?\n"
+                f"Permanently clean {scope}, about {human(self.total)}?\n"
                 "There is no undo. Type CLEAN to continue."
             )
             yield Input(placeholder="CLEAN", id="word")
@@ -545,6 +691,8 @@ class RunScreen(TidyScreen):
         line.append(f"{result['outcome'].upper():<11}", OUTCOME_STYLES.get(result["outcome"], ""))
         line.append(safe(result["target_id"]), "bold")
         line.append(f"  {safe(result['path'])}\n           {safe(result['reason'])}")
+        for file in result.get("files", []):
+            line.append(f"\n           {safe(file)}")
         self.query_one(RichLog).write(line)
 
     def finish_ui(self, status: Text) -> None:
@@ -657,6 +805,8 @@ def history_report(app: TidyApp) -> Text:
             outcome = str(result.get("outcome"))
             text.append(f"  {outcome:<11}", OUTCOME_STYLES.get(outcome, ""))
             text.append(safe(f"{result.get('path')} — {result.get('reason')}\n"))
+            for file in result.get("files", []):
+                text.append(f"    {safe(file)}\n")
         text.append("\n")
     return text
 

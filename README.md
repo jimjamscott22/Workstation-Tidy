@@ -26,6 +26,16 @@ For a command available outside the project, optionally install with `uv tool in
 
 `clean --dry-run` never deletes or writes history. In a terminal it accepts a selection; when redirected it previews all supported candidates. It still performs safety checks, and may report that host process visibility is unavailable.
 
+Use `show TARGET --files` to list names, types, sizes, and modification dates for a scanned target. Pass a directory relative to the target to go deeper, or add `--json` for allocated and logical byte counts. Links appear in the listing and cannot be opened as directories. The browser reads metadata only.
+
+```sh
+uv run workstation-tidy show thumbnails --files
+uv run workstation-tidy show thumbnails --files normal
+uv run workstation-tidy clean --target thumbnails --file normal/example.png --dry-run
+```
+
+`clean --target ID` selects one target directly. Repeat `--file` to select exact files within that target. Individual cleanup is available for recognized GNOME thumbnail PNGs and Imager's `lastdownload.cache`. Other cleanup handlers operate on whole targets. Remove `--dry-run` to clean in an interactive terminal after reviewing the exact paths and typing `CLEAN`. History records the selected paths and the operation outcome.
+
 ```sh
 uv run workstation-tidy scan --category packages --json
 uv run workstation-tidy doctor --json
@@ -54,12 +64,15 @@ uv tool install '.[tui]'                       # optional global install
 | --- | --- |
 | ↑/↓ | Move; the panel below explains the highlighted target |
 | Space / Enter | Select or deselect a candidate (nothing is preselected; blocked and report-only rows cannot be selected) |
+| f | Browse files in the highlighted target |
 | p | Run safety preflight on the selection and preview each operation |
 | r | Rescan |
 | d / h / c | Doctor, history and configuration views |
 | q | Quit (blocked while cleanup is running) |
 
 The category menu, minimum-size box, and older-than box filter the table. A banner shows whether process visibility is verified. The detail pane shows size, age, the parent project, and the marker that qualified a discovered folder. From the preview, **Clean…** opens a confirmation that only proceeds when you type `CLEAN`. While cleaning, results appear as each target finishes; **Stop after current target** skips the remaining targets but does not interrupt the operation already running. History is written exactly as for the CLI.
+
+In the file browser, press Enter to open a directory, Backspace to go up, or Esc to return to the target list. A checkbox marks files available for individual selection. Press Space to toggle a file and `p` to preview the selected files. Selections carry across directories while the browser is open.
 
 ## What v1 cleans
 
