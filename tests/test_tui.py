@@ -87,7 +87,20 @@ class TuiTests(TuiFixture, unittest.IsolatedAsyncioTestCase):
             self.assertEqual(app.selected, set())
             await pilot.press("space")
             self.assertEqual(app.selected, {"thumbnails"})
-            await pilot.press("space")
+            await pilot.press("enter")
+            self.assertEqual(app.selected, set())
+
+    async def test_scan_preserves_textual_visibility_property(self):
+        app = self.app()
+        async with app.run_test() as pilot:
+            screen = await self.scanned(pilot)
+            self.assertIs(screen.visible, True)
+            screen.visible = False
+            self.assertIs(screen.visible, False)
+            screen.refresh_table()
+            self.assertEqual(screen.query_one("DataTable").row_count, 1)
+            await screen.action_toggle("visible")
+            self.assertIs(screen.visible, True)
             self.assertEqual(app.selected, set())
 
     async def test_blocked_rows_cannot_be_selected(self):
@@ -151,7 +164,12 @@ class TuiTests(TuiFixture, unittest.IsolatedAsyncioTestCase):
             await pilot.click("#done")
             await self.settle(pilot)
             self.assertIsInstance(app.screen, ScanScreen)
-            await pilot.press("q")
+            await pilot.press("h")
+            await self.settle(pilot)
+            body = str(app.screen.query_one("#body").render())
+            self.assertIn("completed", body)
+            self.assertIn("cleaned", body)
+            await pilot.press("escape", "q")
         self.assertEqual(app.return_value, 0)
         self.assertEqual(app.return_code, 0)
         self.assertFalse(self.file.exists())
@@ -287,6 +305,22 @@ class TuiTests(TuiFixture, unittest.IsolatedAsyncioTestCase):
         from workstation_tidy.tui.screens import plain
 
         self.assertEqual(plain("[bold]x[/bold]\x1b").plain, "[bold]x[/bold]\\u001b")
+
+    async def test_history_screen_reports_invalid_schema_and_can_return_to_scan(self):
+        from workstation_tidy.tui.screens import InfoScreen
+
+        self.state.mkdir()
+        Store(self.state).file.write_text('[{"id":"run","results":[null]}]')
+        app = self.app()
+        async with app.run_test() as pilot:
+            scan = await self.scanned(pilot)
+            await pilot.press("h")
+            await self.settle(pilot)
+            self.assertIsInstance(app.screen, InfoScreen)
+            body = str(app.screen.query_one("#body").render())
+            self.assertIn("Invalid history format at history[0].results[0]", body)
+            await pilot.press("escape")
+            self.assertIs(app.screen, scan)
 
     async def test_info_screens_open(self):
         from workstation_tidy.tui.screens import InfoScreen

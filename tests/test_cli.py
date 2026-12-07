@@ -122,8 +122,26 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("CLEANED:", out)
         self.assertFalse(self.file.exists())
-        code, out, _ = self.run_cli(["history", "--json"])
+        code, out, err = self.run_cli(["history", "--json"])
+        self.assertEqual((code, err), (0, ""))
         self.assertEqual(json.loads(out)["runs"][0]["results"][0]["outcome"], "cleaned")
+        code, out, err = self.run_cli(["history"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("  cleaned:", out)
+        self.assertIn("profile=usual", out)
+
+    def test_history_rejects_invalid_schema_in_text_and_json_modes(self):
+        state = self.home / "state"
+        state.mkdir()
+        (state / "history.json").write_text('[{"id":"run","results":"invalid"}]')
+        diagnostic = "Invalid history format at history[0].results"
+        with patch("workstation_tidy.cli.state_path", return_value=state):
+            code, out, err = self.run_cli(["history"])
+            self.assertEqual((code, out), (1, ""))
+            self.assertIn(diagnostic, err)
+            code, out, err = self.run_cli(["history", "--json"])
+            self.assertEqual((code, err), (1, ""))
+            self.assertIn(diagnostic, json.loads(out)["error"])
 
     def test_root_refusal(self):
         with patch("os.geteuid", return_value=0):

@@ -34,6 +34,7 @@ class ServiceTests(unittest.TestCase):
         self.assertFalse(self.file.exists())
         records = self.store.read()
         self.assertEqual(len(records), 1)
+        self.assertEqual(records[0], run)
         self.assertEqual(records[0]["status"], "completed")
         self.assertNotIn("thumbnail" * 20, json.dumps(records))
 
@@ -145,12 +146,87 @@ class ServiceTests(unittest.TestCase):
             clean([inspect(self.target)], self.profile, self.store, processes=ProcessView)
         self.assertTrue(self.file.exists())
 
+    def test_history_rejects_invalid_json_shapes(self):
+        result = {
+            "target_id": "thumb",
+            "path": str(self.path),
+            "outcome": "skipped",
+            "reason": "fixture",
+            "before_bytes": 10,
+            "after_bytes": None,
+        }
+        fs = {
+            "path": str(self.path),
+            "before_available_bytes": 100,
+            "after_available_bytes": 90,
+            "available_change_bytes": -10,
+        }
+        self.store.path.mkdir()
+        for data, field in (
+            ({}, "history"),
+            ([None], "history[0]"),
+            ([{}], ".id"),
+            ([{"id": " "}], ".id"),
+            ([{"id": 5}], ".id"),
+            ([{"id": "run", "profile": []}], ".profile"),
+            ([{"id": "run", "finished_at": None}], ".finished_at"),
+            ([{"id": "run", "status": "unknown"}], ".status"),
+            ([{"id": "run", "results": "invalid"}], ".results"),
+            ([{"id": "run", "results": [False]}], ".results[0]"),
+            ([{"id": "run", "results": [{}]}], ".target_id"),
+            ([{"id": "run", "results": [dict(result, reason=[])]}], ".reason"),
+            ([{"id": "run", "results": [dict(result, outcome="other")]}], ".outcome"),
+            ([{"id": "run", "results": [dict(result, before_bytes=True)]}], ".before_bytes"),
+            ([{"id": "run", "results": [dict(result, after_bytes=1.5)]}], ".after_bytes"),
+            ([{"id": "run", "filesystems": []}], ".filesystems"),
+            ([{"id": "run", "filesystems": {"1": []}}], ".filesystems entry #1"),
+            ([{"id": "run", "filesystems": {"1": {}}}], ".path"),
+            (
+                [{"id": "run", "filesystems": {"1": dict(fs, available_change_bytes="-10")}}],
+                ".available_change_bytes",
+            ),
+        ):
+            with self.subTest(data=data):
+                self.store.file.write_text(json.dumps(data))
+                with self.assertRaisesRegex(TidyError, "Invalid history format") as caught:
+                    self.store.read()
+                self.assertIn(field, str(caught.exception))
+        valid = [{"id": "legacy"}, {"id": "run", "results": [result], "filesystems": {"1": fs}}]
+        self.store.file.write_text(json.dumps(valid))
+        self.assertEqual(self.store.read(), valid)
+
+    def test_invalid_history_schema_blocks_handler_and_preserves_history(self):
+        self.store.path.mkdir()
+        original = b'[{"id":"legacy"},{"id":"run","results":"invalid"}]\n'
+        self.store.file.write_bytes(original)
+        with (
+            patch.object(self.handler, "preflight") as preflight,
+            patch.object(self.handler, "execute") as execute,
+            self.assertRaisesRegex(TidyError, r"history\[1\]\.results"),
+        ):
+            clean([inspect(self.target)], self.profile, self.store, self.handler, ProcessView)
+        preflight.assert_not_called()
+        execute.assert_not_called()
+        self.assertTrue(self.file.exists())
+        self.assertEqual(self.store.file.read_bytes(), original)
+
+    def test_save_rejects_invalid_replacement_without_changing_history(self):
+        with self.store.lock():
+            self.store.save({"id": "legacy"})
+            original = self.store.file.read_bytes()
+            with self.assertRaisesRegex(TidyError, r"new run\.results"):
+                self.store.save({"id": "legacy", "results": None})
+        self.assertEqual(self.store.file.read_bytes(), original)
+
     def test_history_symlink_is_rejected(self):
         self.store.path.mkdir()
         secret = self.home / "preserve"
         secret.write_text("[]")
         self.store.file.symlink_to(secret)
         with self.assertRaises(TidyError):
+            self.store.read()
+        secret.unlink()
+        with self.assertRaisesRegex(TidyError, "must not be symlinked"):
             self.store.read()
 
 

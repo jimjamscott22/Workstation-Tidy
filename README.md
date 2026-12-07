@@ -110,6 +110,17 @@ Preflight and path identity are rechecked before each operation; direct desktop 
 
 Cleanup is permanent. Cancellation does not undo completed deletions. The last 50 runs are kept under `$XDG_STATE_HOME/workstation-tidy` (normally `~/.local/state/workstation-tidy`). A lock prevents concurrent cleanup runs; history is written atomically before and after operations. A hard termination can leave a run marked `running`; inspect its paths before trying again. Corrupt/unwritable history blocks further cleanup instead of discarding evidence.
 
+`history.json` is an array of run objects. A legacy record needs only a non-blank
+string `id`. If present, `started_at`, `finished_at`, and `profile` must be strings,
+and `status` must be `running`, `completed`, or `interrupted`. Each entry in
+`results` must include `target_id`, `path`, `outcome`, `reason`, `before_bytes`,
+and `after_bytes`. Each entry in `filesystems` is keyed by device ID and must
+include `path`, `before_available_bytes`, `after_available_bytes`, and
+`available_change_bytes`. Byte fields are integers (not booleans); after values
+and filesystem changes can be `null` when unverified. Unknown fields are
+preserved, not interpreted. CLI and TUI history report invalid entries without
+rewriting the file.
+
 Reports distinguish allocated bytes from logical bytes and deduplicate hardlinks. Filesystem free-space deltas are recorded once per device and can differ from estimates because of shared blocks, metadata and concurrent activity. Success means the supported payload is absent; empty cache folders and known metadata can remain. It does not establish that applications were launched or rebuilt successfully.
 
 ## Development

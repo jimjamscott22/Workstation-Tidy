@@ -73,7 +73,7 @@ class TidyScreen(Screen):
 
 class ScanScreen(TidyScreen):
     BINDINGS = [
-        Binding("space", "toggle", "Select"),
+        Binding("space", "toggle_candidate", "Select"),
         Binding("p", "preview", "Preview / clean"),
         Binding("r", "rescan", "Rescan"),
         Binding("d", "doctor", "Doctor"),
@@ -175,7 +175,7 @@ class ScanScreen(TidyScreen):
 
     # Table --------------------------------------------------------------------
 
-    def visible(self) -> list[Candidate]:
+    def visible_candidates(self) -> list[Candidate]:
         return filter_candidates(
             self.tidy.candidates, self.min_size, self.category, older_than=self.older_than
         )
@@ -189,7 +189,7 @@ class ScanScreen(TidyScreen):
         table = self.query_one(DataTable)
         current = self.current()
         table.clear()
-        for candidate in self.visible():
+        for candidate in self.visible_candidates():
             status = (
                 "candidate"
                 if candidate.eligible
@@ -218,7 +218,7 @@ class ScanScreen(TidyScreen):
     def update_summary(self) -> None:
         chosen = self.tidy.selected_candidates()
         total = sum(c.size.allocated_bytes for c in chosen)
-        shown = len(self.visible())
+        shown = len(self.visible_candidates())
         self.query_one("#summary", Static).update(
             f"{shown} shown · selected {len(chosen)} · {human(total)}"
         )
@@ -276,7 +276,7 @@ class ScanScreen(TidyScreen):
 
     @on(DataTable.RowSelected)
     def row_selected(self) -> None:
-        self.action_toggle()
+        self.action_toggle_candidate()
 
     @on(Select.Changed, "#category")
     def category_changed(self, event: Select.Changed) -> None:
@@ -303,7 +303,7 @@ class ScanScreen(TidyScreen):
         event.input.remove_class("-invalid")
         self.refresh_table()
 
-    def action_toggle(self) -> None:
+    def action_toggle_candidate(self) -> None:
         candidate = self.current()
         if candidate is None:
             return
