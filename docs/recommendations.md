@@ -43,21 +43,29 @@ IDs are used here for traceability.
   worktree roots must contain the project. Cargo and artifact checks preserve
   nested `.git` entries and recognizable bare repositories, including checks
   repeated immediately before execution. All 110 tests pass on Python 3.11.18
-  and 3.12.14, with no skips, including Cargo 1.91.1 fixture cleanup. C1 is the
-  next open review batch; D1/C2/F1 remain open.
+  and 3.12.14, with no skips, including Cargo 1.91.1 fixture cleanup.
 
-- [ ] **3. Restore the inherited Textual APIs (C1).**
+- [x] **3. Restore the inherited Textual APIs (C1).**
   Rename `ScanScreen.visible()` and `action_toggle()` in
   `src/workstation_tidy/tui/screens.py`, updating calls and bindings. They collide
   with inherited APIs. Add a regression for the normal visibility property and
   verify selection/navigation flows and a passing type check.
 
-- [ ] **4. Validate the history schema before cleanup (D1).**
-  `src/workstation_tidy/storage.py` currently accepts a list of dictionaries
-  without validating nested fields. Malformed result data can crash readers and
-  pass the cleanup lock gate. Define the supported record format, including any
-  legacy records, and reject invalid structures with `TidyError`. Test valid
-  JSON with invalid field shapes, as well as valid history and CLI/TUI readers.
+  Verified December 6, 2026: all 15 headless TUI tests passed on Ubuntu under
+  WSL with Python 3.12.3 and locked Textual 8.2.8, including the inherited
+  visibility/toggle regression and Space/Enter selection. Mypy 2.4.1 passed
+  with `--platform linux --python-version 3.11 src`. Real-terminal verification
+  remains open.
+
+- [x] **4. Validate the history schema before cleanup (D1).**
+  `src/workstation_tidy/storage.py` validates run, result, and filesystem fields
+  before cleanup and before saving. Invalid history raises `TidyError` without
+  overwriting the file. ID-only legacy records remain supported; the
+  [README](../README.md#safety-and-verification-boundaries) documents the format.
+  Regressions cover malformed JSON structures, refusal before handler execution,
+  and valid and invalid history in the CLI and TUI. On Ubuntu under WSL with
+  Python 3.12.3, 111 tests passed and five were skipped because Cargo, npm, pip3,
+  and uv were not available on the test `PATH`. C2 and F1 are the next review batch.
 
 - [ ] **5. Handle oversized size arguments cleanly (C2).**
   Size parsing in `src/workstation_tidy/cli.py` can overflow through float
