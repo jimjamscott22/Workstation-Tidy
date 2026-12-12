@@ -90,6 +90,55 @@ class TuiTests(TuiFixture, unittest.IsolatedAsyncioTestCase):
             await pilot.press("enter")
             self.assertEqual(app.selected, set())
 
+    async def test_compact_scan_keeps_selection_and_project_labels_visible(self):
+        from workstation_tidy.models import Candidate, Measurement, Target
+        from workstation_tidy.tui.screens import target_label
+
+        path = self.home / "portfolio" / "node_modules"
+        target = Target("artifact-abcdef123456", "node_modules", path, "build", "Reinstall")
+        candidate = Candidate(target, Measurement(1024, 1024, 1), None, True, "candidate")
+        self.assertEqual(target_label("cargo-2", self.home / "app/src-tauri/target"),
+                         "app/src-tauri/target")
+        self.assertEqual(target_label("discovered-abc", self.home / "app/target"), "app/target")
+        app = self.app(dry_run=True)
+        with patch("workstation_tidy.tui.screens.collect", return_value=([candidate], [])):
+            async with app.run_test(size=(80, 24)) as pilot:
+                screen = await self.scanned(pilot)
+                table = screen.query_one("#table")
+                self.assertEqual(table.get_cell(target.id, "id").plain, "portfolio/node_modules")
+                await pilot.press("space")
+                self.assertEqual(app.selected, {target.id})
+                for width in (80, 88, 90, 120):
+                    await pilot.resize_terminal(width, 24)
+                    await pilot.pause()
+                    summary = screen.query_one("#summary")
+                    self.assertEqual(summary.region.width, width)
+                    self.assertEqual(summary.region.height, 1)
+                    self.assertIn("1 selected", str(summary.render()))
+                    self.assertGreaterEqual(table.region.height, 8)
+                screen.query_one("#min-size").value = "1MiB"
+                await pilot.pause()
+                self.assertIn("1 hidden by filters", str(summary.render()))
+
+    async def test_info_toggles_technical_details_without_changing_selection(self):
+        app = self.app(dry_run=True)
+        async with app.run_test(size=(80, 24)) as pilot:
+            screen = await self.scanned(pilot)
+            detail = screen.query_one("#detail-text")
+            summary = str(detail.render())
+            self.assertIn("If cleaned:", summary)
+            self.assertIn("1 file · modified", summary)
+            self.assertIn(str(self.cache.parent), summary)
+            self.assertNotIn("Operation:", summary)
+            await pilot.press("space", "i")
+            info = str(detail.render())
+            self.assertIn("Target ID: thumbnails", info)
+            self.assertIn("Operation:", info)
+            self.assertIn("If cleaned:", info)
+            await pilot.press("i")
+            self.assertEqual(str(detail.render()), summary)
+            self.assertEqual(app.selected, {"thumbnails"})
+
     async def test_scan_preserves_textual_visibility_property(self):
         app = self.app()
         async with app.run_test() as pilot:
