@@ -120,6 +120,25 @@ class TuiTests(TuiFixture, unittest.IsolatedAsyncioTestCase):
                 await pilot.pause()
                 self.assertIn("1 hidden by filters", str(summary.render()))
 
+    async def test_info_toggles_technical_details_without_changing_selection(self):
+        app = self.app(dry_run=True)
+        async with app.run_test(size=(80, 24)) as pilot:
+            screen = await self.scanned(pilot)
+            detail = screen.query_one("#detail-text")
+            summary = str(detail.render())
+            self.assertIn("If cleaned:", summary)
+            self.assertIn("1 file · modified", summary)
+            self.assertIn(str(self.cache.parent), summary)
+            self.assertNotIn("Operation:", summary)
+            await pilot.press("space", "i")
+            info = str(detail.render())
+            self.assertIn("Target ID: thumbnails", info)
+            self.assertIn("Operation:", info)
+            self.assertIn("If cleaned:", info)
+            await pilot.press("i")
+            self.assertEqual(str(detail.render()), summary)
+            self.assertEqual(app.selected, {"thumbnails"})
+
     async def test_scan_preserves_textual_visibility_property(self):
         app = self.app()
         async with app.run_test() as pilot:

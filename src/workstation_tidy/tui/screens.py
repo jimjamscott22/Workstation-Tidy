@@ -83,11 +83,13 @@ class TidyScreen(Screen):
 
 
 class ScanScreen(TidyScreen):
+    technical = False
     BINDINGS = [
         Binding("space", "toggle_candidate", "Select"),
         Binding("f", "files", "Files"),
+        Binding("i", "toggle_info", "Info"),
         Binding("p", "preview", "Preview"),
-        Binding("r", "rescan", "Rescan"),
+        Binding("r", "rescan", "Scan"),
         Binding("d", "doctor", "Doctor"),
         Binding("h", "history", "History"),
         Binding("c", "config", "Config"),
@@ -239,8 +241,13 @@ class ScanScreen(TidyScreen):
             f"{len(visible)} shown · {len(chosen)} selected · {human(total)}{suffix}"
         )
 
+    def action_toggle_info(self) -> None:
+        self.technical = not self.technical
+        self.update_detail()
+
     def update_detail(self) -> None:
         candidate = self.current()
+        self.query_one("#detail", VerticalScroll).scroll_home(animate=False)
         detail = self.query_one("#detail-text", Static)
         if candidate is None:
             detail.update("No targets match the current filter.")
@@ -248,40 +255,41 @@ class ScanScreen(TidyScreen):
         size = candidate.size
         target = candidate.target
         text = Text()
-        text.append("Path: ", "bold")
-        text.append(safe(target.path))
-        text.append("\nSize: ", "bold")
-        text.append(
-            f"{human(size.allocated_bytes)} allocated · {human(size.logical_bytes)} logical · "
-            f"{size.files:,} files"
-        )
-        text.append("\nModified: ", "bold")
-        text.append(modified_text(size.newest_mtime))
-        project, marker = split_detail(target.detail)
-        if project:
-            text.append("\nProject: ", "bold")
-            text.append(safe(project))
-        if marker:
-            text.append("\nMarker: ", "bold")
-            text.append(safe(marker))
+        if target.kind == "review":
+            text.append("Report only: ", "bold")
+            text.append("Workstation Tidy never deletes this target.")
+        else:
+            text.append("If cleaned: ", "bold")
+            text.append(safe(target.consequence))
         text.append("\nStatus: ", "bold")
         text.append(safe(candidate.reason))
-        if target.kind == "review":
-            text.append("\nReport only: ", "bold")
-            text.append("this app never deletes it.")
+        for error in size.errors:
+            text.append("\nMeasurement: ", "bold yellow")
+            text.append(safe(error))
+        if self.technical:
+            text.append("\nTarget ID: ", "bold")
+            text.append(safe(target.id))
+            text.append(f" · {human(size.logical_bytes)} logical")
+            project, marker = split_detail(target.detail)
+            if project:
+                text.append("\nProject: ", "bold")
+                text.append(safe(project))
+            if marker:
+                text.append("\nMarker: ", "bold")
+                text.append(safe(marker))
         else:
-            text.append("\nIf cleaned: ", "bold")
-            text.append(safe(target.consequence))
-        if candidate.eligible:
+            unit = "file" if size.files == 1 else "files"
+            text.append(f"\n{human(size.allocated_bytes)} allocated · {size.files:,} {unit} · ")
+            text.append(modified_text(size.newest_mtime))
+        text.append("\nPath: ", "bold")
+        text.append(safe(target.path))
+        if self.technical and candidate.eligible:
             try:
                 operation = Handler(self.tidy.profile).preview(target)
                 text.append("\nOperation: ", "bold")
                 text.append(safe(" ".join(str(part) for part in operation)))
             except (TidyError, OSError):
                 pass
-        for error in size.errors:
-            text.append("\nMeasurement: ", "bold yellow")
-            text.append(safe(error))
         detail.update(text)
 
     # Events and actions -------------------------------------------------------
