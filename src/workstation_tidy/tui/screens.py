@@ -46,6 +46,14 @@ def plain(value: object, style: str = "") -> Text:
     return Text(safe(value), style=style)
 
 
+def target_label(ident: str, path: Path) -> str:
+    """Keep generated IDs for selection and show the project and output directory."""
+    if ident.startswith(("artifact-", "discovered-", "cargo-")):
+        depth = 3 if path.parent.name == "src-tauri" else 2
+        return safe("/".join(path.parts[-depth:]))
+    return safe(ident)
+
+
 def parse_size(value: str) -> int:
     from ..cli import size_argument
 
@@ -78,7 +86,7 @@ class ScanScreen(TidyScreen):
     BINDINGS = [
         Binding("space", "toggle_candidate", "Select"),
         Binding("f", "files", "Files"),
-        Binding("p", "preview", "Preview / clean"),
+        Binding("p", "preview", "Preview"),
         Binding("r", "rescan", "Rescan"),
         Binding("d", "doctor", "Doctor"),
         Binding("h", "history", "History"),
@@ -86,31 +94,33 @@ class ScanScreen(TidyScreen):
         Binding("q", "app.quit", "Quit"),
     ]
     DEFAULT_CSS = """
+    ScanScreen #messages { height: auto; max-height: 15vh; }
     ScanScreen #banner { padding: 0 1; height: auto; }
     ScanScreen #banner.warning { background: $warning 25%; }
     ScanScreen #banner.ok { background: $success 15%; }
     ScanScreen #filters { height: auto; padding: 0 1; }
-    ScanScreen #category { width: 24; }
-    ScanScreen #min-size { width: 28; }
+    ScanScreen #category { width: 1fr; max-width: 24; }
+    ScanScreen #min-size { width: 1fr; max-width: 28; }
     ScanScreen #min-size.-invalid { border: tall $error; }
-    ScanScreen #older-than { width: 26; }
+    ScanScreen #older-than { width: 1fr; max-width: 26; }
     ScanScreen #older-than.-invalid { border: tall $error; }
-    ScanScreen #summary { padding: 1 2; width: 1fr; text-align: right; }
+    ScanScreen #summary { padding: 0 1; height: 1; text-style: bold; }
     ScanScreen DataTable { height: 1fr; }
-    ScanScreen #detail { height: auto; max-height: 16; padding: 0 1; border-top: solid $primary; }
+    ScanScreen #detail { height: auto; max-height: 35vh; padding: 0 1; border-top: solid $primary; }
     """
 
     def compose(self) -> ComposeResult:
         yield Header()
-        yield Static("Scanning…", id="banner")
+        with VerticalScroll(id="messages"):
+            yield Static("Scanning…", id="banner")
         with Horizontal(id="filters"):
             yield Select([(c, c) for c in CATEGORIES], prompt="All categories", id="category")
             yield Input(placeholder="Min size e.g. 500MiB", id="min-size")
             yield Input(placeholder="Older than e.g. 90d", id="older-than")
-            yield Static("", id="summary")
+        yield Static("", id="summary")
         yield DataTable(id="table", cursor_type="row", zebra_stripes=True)
         yield VerticalScroll(Static("", id="detail-text"), id="detail")
-        yield Footer()
+        yield Footer(compact=True, show_command_palette=False)
 
     def on_mount(self) -> None:
         table = self.query_one(DataTable)
@@ -204,7 +214,7 @@ class ScanScreen(TidyScreen):
                 human(candidate.size.allocated_bytes),
                 plain(candidate.target.category),
                 Text(status, style="" if candidate.eligible else "dim"),
-                plain(candidate.target.id),
+                Text(target_label(candidate.target.id, candidate.target.path)),
                 key=candidate.target.id,
             )
         if current is not None and current.target.id in table.rows:
@@ -222,9 +232,11 @@ class ScanScreen(TidyScreen):
     def update_summary(self) -> None:
         chosen = self.tidy.selected_candidates()
         total = sum(c.size.allocated_bytes for c in chosen)
-        shown = len(self.visible_candidates())
+        visible = self.visible_candidates()
+        hidden = len(chosen) - sum(c.target.id in self.tidy.selected for c in visible)
+        suffix = f" · {hidden} hidden by filters" if hidden else ""
         self.query_one("#summary", Static).update(
-            f"{shown} shown · selected {len(chosen)} · {human(total)}"
+            f"{len(visible)} shown · {len(chosen)} selected · {human(total)}{suffix}"
         )
 
     def update_detail(self) -> None:
@@ -521,7 +533,7 @@ class PreviewScreen(TidyScreen):
                 text.append("PASS ", "bold green")
             else:
                 text.append("SKIP ", "bold yellow")
-            text.append(safe(target.id), "bold")
+            text.append(target_label(target.id, target.path), "bold")
             text.append(f"  {human(candidate.size.allocated_bytes)}\n")
             text.append(f"     {safe(target.path)}\n")
             text.append(f"     {safe(target.consequence)}\n", "italic")
@@ -689,7 +701,7 @@ class RunScreen(TidyScreen):
     def add_result(self, result: dict) -> None:
         line = Text()
         line.append(f"{result['outcome'].upper():<11}", OUTCOME_STYLES.get(result["outcome"], ""))
-        line.append(safe(result["target_id"]), "bold")
+        line.append(target_label(result["target_id"], Path(result["path"])), "bold")
         line.append(f"  {safe(result['path'])}\n           {safe(result['reason'])}")
         for file in result.get("files", []):
             line.append(f"\n           {safe(file)}")
@@ -844,7 +856,7 @@ def doctor_report(app: TidyApp) -> Text:
         text.append(
             "  ✓ " if candidate.eligible else "  – ", "green" if candidate.eligible else "dim"
         )
-        text.append(safe(candidate.target.id), "bold")
+        text.append(target_label(candidate.target.id, candidate.target.path), "bold")
         text.append(f": {safe(candidate.reason)}\n")
     return text
 
@@ -873,7 +885,7 @@ def config_report(app: TidyApp) -> Text:
         text.append(f"  {safe(excluded)}\n")
     text.append("\nTargets\n", "bold underline")
     for target in profile.targets:
-        text.append(f"  {safe(target.id)}", "bold")
+        text.append(f"  {target_label(target.id, target.path)}", "bold")
         text.append(f"  [{safe(target.kind)}]  {safe(target.path)}\n")
     text.append("\nEdit the TOML file to customize; the app never writes configuration.", "dim")
     return text
