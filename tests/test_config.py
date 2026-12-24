@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from workstation_tidy.config import load_profile
 from workstation_tidy.models import TidyError
@@ -37,6 +38,19 @@ class ConfigTests(unittest.TestCase):
     def test_paths_outside_home_rejected(self):
         with self.assertRaises(TidyError):
             self.load('cargo_targets=["/var/lib/target"]')
+
+    def test_project_roots_outside_home_are_report_only_platforms_only(self):
+        with tempfile.TemporaryDirectory() as other:
+            root = Path(other).resolve()
+            body = f"cargo_targets=[]\nproject_roots=['{root}']\n[profiles.test.caches]\n"
+            with patch("workstation_tidy.config.sys.platform", "win32"):
+                self.assertEqual(self.load(body).project_roots, (root,))
+                for parent in (self.home, self.home.parent):
+                    with self.subTest(parent=parent), self.assertRaises(TidyError):
+                        self.load(f"project_roots=['{parent}']")
+            with patch("workstation_tidy.config.sys.platform", "linux"):
+                with self.assertRaises(TidyError):
+                    self.load(body)
 
     def test_excluded_child_blocks_whole_target(self):
         target = self.home / "app/target"

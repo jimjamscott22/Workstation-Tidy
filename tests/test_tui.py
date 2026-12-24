@@ -41,6 +41,10 @@ class TuiFixture:
 class TuiTests(TuiFixture, unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.make_home()
+        # Exercise the Linux interface on every platform; the Windows banner has its own test.
+        patcher = patch("workstation_tidy.tui.screens.cleanup_supported", return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def app(self, dry_run=False, processes=ProcessView, cleaner=clean, store=None):
         from workstation_tidy.tui import TidyApp
@@ -401,6 +405,24 @@ class TuiTests(TuiFixture, unittest.IsolatedAsyncioTestCase):
             await pilot.press("escape")
             self.assertIs(app.screen, scan)
 
+    async def test_banner_limits_discovery_errors(self):
+        app = self.app()
+        async with app.run_test() as pilot:
+            screen = await self.scanned(pilot)
+            app.errors = [f"problem {n}" for n in range(5)]
+            screen.update_banner()
+            banner = str(screen.query_one("#banner").render())
+            self.assertIn("problem 1", banner)
+            self.assertNotIn("problem 2", banner)
+            self.assertIn("3 more", banner)
+
+    async def test_browse_only_banner_on_windows(self):
+        app = self.app(dry_run=True)
+        with patch("workstation_tidy.tui.screens.cleanup_supported", return_value=False):
+            async with app.run_test() as pilot:
+                screen = await self.scanned(pilot)
+                self.assertIn("Browse only", str(screen.query_one("#banner").render()))
+
     async def test_info_screens_open(self):
         from workstation_tidy.tui.screens import InfoScreen
 
@@ -419,6 +441,25 @@ class TuiTests(TuiFixture, unittest.IsolatedAsyncioTestCase):
 class TuiCliTests(TuiFixture, unittest.TestCase):
     def setUp(self):
         self.make_home()
+
+    @unittest.skipUnless(HAS_TEXTUAL, "textual is not installed")
+    def test_dry_run_is_forced_where_cleanup_is_unsupported(self):
+        from workstation_tidy import tui
+
+        profile = load_profile("usual", self.config)
+        for supported, requested, expected in (
+            (False, False, True),
+            (True, False, False),
+            (True, True, True),
+        ):
+            with (
+                self.subTest(supported=supported, requested=requested),
+                patch.object(tui, "cleanup_supported", return_value=supported),
+                patch.object(tui, "TidyApp") as app,
+            ):
+                app.return_value.run.return_value = 0
+                tui.run(profile, dry_run=requested)
+                self.assertEqual(app.call_args.kwargs["dry_run"], expected)
 
     def test_missing_extra_prints_install_hint(self):
         err = io.StringIO()

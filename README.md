@@ -4,7 +4,7 @@ A small, local Python CLI for cleaning up after development:
 
 **Scan → explain → select → preview → confirm → clean → verify.**
 
-Python 3.11+ is required. Cleanup runs on Linux. `scan`, `show`, `doctor`, `history`, and `config` also run on Windows and identify the same regenerable project folders there; `clean` and `tui` stay on Linux, where open files can be checked. The CLI has no third-party runtime dependencies; the optional TUI uses [Textual](https://textual.textualize.io/). Cleanup tools (`npm`, `uv`, `pip3`, Cargo and Git) are optional: missing tools block their handlers while leaving reports available.
+Python 3.11+ is required. Cleanup runs on Linux. `scan`, `show`, `doctor`, `history`, `config`, and `tui` also run on Windows and identify the same regenerable project folders there. `clean` stays on Linux, where open files can be checked, and `tui` is always in dry-run mode on Windows. The CLI has no third-party runtime dependencies; the optional TUI uses [Textual](https://textual.textualize.io/). Cleanup tools (`npm`, `uv`, `pip3`, Cargo and Git) are optional: missing tools block their handlers while leaving reports available.
 
 ## Run
 
@@ -101,7 +101,7 @@ Defaults work without a configuration file. The CLI only displays configuration;
 
 Choose another profile with `--profile NAME`, or another file with `--config /absolute/path.toml`, after the subcommand. An explicitly named missing file uses defaults and is marked `using_defaults` by `config`.
 
-- Paths must be absolute or begin with `~/`, without `..`. Cleanup locations and discovery roots must be below your home directory.
+- Paths must be absolute or begin with `~/`, without `..`. Cleanup locations and discovery roots must be below your home directory. On Windows, where nothing is deleted, `project_roots` may also name folders elsewhere, such as `project_roots = ['D:\Code']` (single quotes keep the backslash literal).
 - Omitting `caches` uses all standard cache locations. Supplying the table selects only its entries; `false` disables an entry. Desktop-cache paths must match the standard layout.
 - Omitting `cargo_targets` uses the eight historical paths. Set `cargo_targets = []` to opt out.
 - `discover_artifacts` defaults to true. It records regenerable project folders under `project_roots` and reports ambiguous build directories without deleting them. `--older-than 90d` (or `12h`) keeps rows whose newest file is at least that old.

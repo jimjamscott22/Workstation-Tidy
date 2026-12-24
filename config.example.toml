@@ -3,6 +3,7 @@ version = 1
 [profiles.usual]
 # Omit cargo_targets to include the eight historical workstation output paths.
 # Alternatively specify selected outputs: cargo_targets = ["~/projects/app/target"]
+# On Windows, roots may be outside your home folder: project_roots = ['D:\Code']
 project_roots = ["~/Desktop/GitHub-Repos"]
 discover_cargo = false
 # Finds regenerable project folders (node_modules, virtualenvs, tool caches).
