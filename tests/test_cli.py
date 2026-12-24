@@ -290,8 +290,9 @@ class CliTests(unittest.TestCase):
             patch("os.geteuid", side_effect=AssertionError("geteuid")),
         ):
             check_environment("show")
+            check_environment("tui")
             with self.assertRaises(TidyError):
-                check_environment("tui")
+                check_environment("clean")
 
     def test_invalid_selection_and_sizes(self):
         for text in ("0", "2", "all", "1; rm"):

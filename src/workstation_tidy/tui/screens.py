@@ -16,6 +16,7 @@ from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Ric
 from textual.worker import get_current_worker
 
 from ..common import (
+    cleanup_supported,
     collect,
     filter_candidates,
     human,
@@ -31,6 +32,7 @@ from ..models import Candidate, FileEntry, TidyError
 if TYPE_CHECKING:
     from .app import TidyApp
 
+MAX_BANNER_ERRORS = 2
 CATEGORIES = ("packages", "build", "desktop", "review")
 OUTCOME_STYLES = {
     "cleaned": "bold green",
@@ -171,7 +173,10 @@ class ScanScreen(TidyScreen):
         banner = self.query_one("#banner", Static)
         view, errors = self.tidy.view, self.tidy.errors
         text = Text()
-        if view is not None and view.errors:
+        if not cleanup_supported():
+            text.append("Browse only", "bold")
+            text.append(" — cleanup requires Linux; nothing can be deleted here.")
+        elif view is not None and view.errors:
             text.append("⚠ Process visibility insufficient", "bold")
             text.append(" — preflight will skip cleanup until this is resolved (see Doctor).")
         else:
@@ -181,9 +186,11 @@ class ScanScreen(TidyScreen):
                 text.append(
                     f" · {count} session daemon{'s' if count != 1 else ''} not inspected (see Doctor)"
                 )
-        for error in errors:
+        for error in errors[:MAX_BANNER_ERRORS]:
             text.append("\n⚠ ")
             text.append(safe(error))
+        if len(errors) > MAX_BANNER_ERRORS:
+            text.append(f"\n⚠ {len(errors) - MAX_BANNER_ERRORS} more (see Doctor)")
         warn = bool(errors or (view is not None and view.errors))
         banner.set_class(warn, "warning")
         banner.set_class(not warn, "ok")
@@ -846,10 +853,11 @@ def doctor_report(app: TidyApp) -> Text:
         text.append("insufficient\n", "bold red")
         for error in view.errors:
             text.append(f"  {safe(error)}\n")
-        text.append(
-            "  Cleanup is deferred while processes cannot be fully inspected. Run from your "
-            "normal host terminal without sudo.\n"
-        )
+        if cleanup_supported():
+            text.append(
+                "  Cleanup is deferred while processes cannot be fully inspected. Run from your "
+                "normal host terminal without sudo.\n"
+            )
     else:
         text.append("verified\n", "bold green")
     if view.opaque:

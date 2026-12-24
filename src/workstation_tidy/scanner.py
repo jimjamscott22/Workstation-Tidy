@@ -473,4 +473,6 @@ def scan(profile: Profile) -> tuple[list[Candidate], list[str]]:
             candidate.eligible = False
             candidate.reason = "Contains an excluded path; whole-target cleanup is disabled"
         candidates.append(candidate)
-    return sorted(candidates, key=lambda item: (-item.size.allocated_bytes, item.target.id)), errors
+    return sorted(candidates, key=lambda item: (-item.size.allocated_bytes, item.target.id)), list(
+        dict.fromkeys(errors)
+    )

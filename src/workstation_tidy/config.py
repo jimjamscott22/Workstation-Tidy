@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -175,8 +176,13 @@ def load_profile(
     roots = tuple(
         expand(p, home) for p in string_list(data, "project_roots", ["~/Desktop/GitHub-Repos"])
     )
-    if any(not p.is_relative_to(home) or p == home for p in roots):
-        raise TidyError("Project discovery roots must be below the current user's home")
+    # Discovered folders become cleanup candidates on Linux, so roots stay below home there.
+    # Other platforms only report, and projects are often kept on another drive.
+    if sys.platform.startswith("linux"):
+        if any(not p.is_relative_to(home) or p == home for p in roots):
+            raise TidyError("Project discovery roots must be below the current user's home")
+    elif any(home.is_relative_to(p) for p in roots):
+        raise TidyError("Project discovery roots must not contain the current user's home")
     exclude = tuple(expand(p, home) for p in string_list(data, "exclude", []))
     cargo = string_list(data, "cargo_targets", [f"~/Desktop/GitHub-Repos/{p}" for p in CARGO_PATHS])
     caches = data.get("caches", CACHE_PATHS)

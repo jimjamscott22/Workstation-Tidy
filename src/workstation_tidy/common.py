@@ -14,7 +14,8 @@ from .models import Candidate, TidyError
 from .safety import ProcessView, process_view
 from .scanner import scan
 
-READ_ONLY_COMMANDS = frozenset({"scan", "show", "doctor", "history", "config"})
+# The TUI belongs here because tui.run() forces dry-run where cleanup is unsupported.
+READ_ONLY_COMMANDS = frozenset({"scan", "show", "doctor", "history", "config", "tui"})
 
 
 def human(value: int) -> str:
@@ -30,17 +31,21 @@ def safe(value: object) -> str:
     return "".join(c if c.isprintable() else f"\\u{ord(c):04x}" for c in str(value))
 
 
+def cleanup_supported() -> bool:
+    return sys.platform.startswith("linux")
+
+
 def check_environment(command: str | None = None) -> None:
     """Allow identification commands on Windows. Cleanup stays Linux-only.
 
     os.geteuid() does not exist on Windows, so the platform is checked first.
     """
-    if not sys.platform.startswith("linux"):
+    if not cleanup_supported():
         if command in READ_ONLY_COMMANDS:
             return
         raise TidyError(
             "Cleanup requires Linux, where process checks can see open files. "
-            "On Windows, use scan or show to identify the same project artifacts."
+            "On Windows, use scan, show or tui to identify the same project artifacts."
         )
     if os.geteuid() == 0:
         raise TidyError("Run as your normal user, without sudo; root execution is not supported")
