@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workstation Tidy review</title>
+<meta name="claude:search" content="A code review of the Workstation Tidy disk cleanup tool. It lists five prioritised todos covering security, reclaimable space, quality checks and a new feature, with evidence and suggested fixes.">
+<style>
+/* layout: single column report; summary table first, then findings grouped by category */
+:root{--bg:#f5f7f6;--panel:#fff;--ink:#16211d;--muted:#55645e;--line:#d8e0dc;--accent:#1f6f5c;--crit:#a62b1f;--warn:#8a5a00;
+--body:"IBM Plex Sans",system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,monospace;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101614;--panel:#18201d;--ink:#e6ede9;--muted:#9fb0a9;--line:#2c3833;--accent:#6fcab0;--crit:#ff8a7a;--warn:#e8b45a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#101614;--panel:#18201d;--ink:#e6ede9;--muted:#9fb0a9;--line:#2c3833;--accent:#6fcab0;--crit:#ff8a7a;--warn:#e8b45a;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--body)}
+main{max-width:780px;margin:0 auto;padding:40px 20px 64px}
+h1{font-size:2rem;line-height:1.2;margin:0 0 8px}
+h2{font-size:1.05rem;color:var(--accent);margin:40px 0 12px;border-bottom:2px solid var(--line);padding-bottom:6px}
+h3{font-size:1.1rem;margin:0 0 8px;text-wrap:balance}
+p{margin:0 0 10px}
+.muted{color:var(--muted)}
+article{background:var(--panel);border:1px solid var(--line);border-left:5px solid var(--accent);border-radius:6px;padding:18px 20px;margin-bottom:14px}
+article.crit{border-left-color:var(--crit)}
+article.warn{border-left-color:var(--warn)}
+.tag{font:500 .8rem var(--mono);color:var(--muted);margin-bottom:6px}
+.crit .tag{color:var(--crit)}
+code,pre{font-family:var(--mono);font-size:.86em}
+code{overflow-wrap:anywhere}
+pre{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:10px 12px;overflow-x:auto;margin:0 0 10px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:.93rem;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:8px 10px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}
+a{color:var(--accent)}
+ul{padding-left:20px;margin:0 0 10px}
+</style>
+</head>
+<body>
+<main>
+<h1>Workstation Tidy review</h1>
+<p class="muted">Commit 3b419f3, reviewed December 27, 2026 on your Linux workstation.</p>
+<p>The deletion path is careful: identity rechecks, no-follow deletion, typed confirmation, history saved after each target. The problems worth fixing first are one way a scan can run someone else's code, and cleanup space the tool currently can't reach.</p>
+<p><strong>Checks run:</strong> 128 unit tests pass. Ruff lint passes. mypy reports 2 errors. One test file fails <code>ruff format --check</code>.</p>
+
+<h2>Todos, in order</h2>
+<div class="scroll"><table>
+<tr><th>#</th><th>Todo</th><th>Payoff</th><th>Effort</th></tr>
+<tr><td>1</td><td><a href="#t1">Stop scans running repository hooks</a></td><td>Closes code execution</td><td>Small</td></tr>
+<tr><td>2</td><td><a href="#t2">Allow symlinks inside Cargo output</a></td><td>Unblocks 16.4 GiB of measured output</td><td>Small</td></tr>
+<tr><td>3</td><td><a href="#t3">Discover Cargo projects by default</a></td><td>Surfaces about 9.2 GiB</td><td>Small to medium</td></tr>
+<tr><td>4</td><td><a href="#t4">Add CI and clear the known defects</a></td><td>Stops regressions returning</td><td>Medium</td></tr>
+<tr><td>5</td><td><a href="#t5">Select stale projects by last activity</a></td><td>Faster, safer choices</td><td>Medium</td></tr>
+</table></div>
+
+<h2 id="t1">Security</h2>
+<article class="crit">
+<div class="tag">1 · Critical · reproduced</div>
+<h3>A read-only scan can execute a command from a project's Git config</h3>
+<p>The Git guard in <code>handlers.py:220-252</code> ignores global and system config but keeps repository config. <code>git ls-files</code> runs whatever <code>core.fsmonitor</code> names there. In a scratch repository, a hook set this way ran during candidate collection, and the target was still reported eligible.</p>
+<p><code>scan</code>, <code>doctor</code>, <code>show</code>, the TUI and <code>clean</code> all reach this code. <code>git clone</code> does not copy config, so the risk is a project folder copied or unpacked from someone else under your project roots.</p>
+<p><strong>Fix:</strong> pass the override to both Git calls, and add a regression test that asserts a marker file is not created.</p>
+<pre>[git, "-c", "core.fsmonitor=false", "-C", str(project), ...]</pre>
+<p class="muted">I checked that this override stops the hook on Git 2.53.</p>
+</article>
+
+<h2 id="t2">Reclaimable space</h2>
+<article class="warn">
+<div class="tag">2 · High · seen in your scan</div>
+<h3>Your two largest Cargo targets are blocked by AppImage-style symlinks</h3>
+<p><code>Config-Forge/src-tauri/target</code> (9.22 GiB) and <code>Code-Vault/target</code> (7.15 GiB) show "Symlink present; not followed". Code-Vault's links come from its AppImage bundle. <code>_keeps_links</code> (<code>scanner.py:269</code>) allows links in <code>node_modules</code> and virtualenvs, but not in Cargo output.</p>
+<p><strong>Fix:</strong> add <code>"cargo"</code> to that set. In a scratch crate, <code>cargo clean</code> (1.100.0) removed file and directory links and left their outside destinations intact.</p>
+<p>Tracked-file, launcher, layout and process checks still apply afterwards, so either target may still be skipped for another reason. Add a test with a link pointing outside <code>target</code>.</p>
+</article>
+
+<article id="t3">
+<div class="tag">3 · High · seen on disk</div>
+<h3>Rust projects outside the hardcoded list are invisible</h3>
+<p><code>discover_cargo</code> is off by default and artifact discovery skips <code>target</code>. The scan only looks at eight fixed paths (<code>config.py:11</code>), five of which no longer exist. <code>Lab-Forge</code> (6.8 GiB) and <code>FileScape-v0.1</code> (2.4 GiB) have <code>target</code> folders that never appear.</p>
+<p><strong>Fix:</strong> default <code>discover_cargo</code> to true, move your eight paths into your own <code>config.toml</code>, and do one project walk for both kinds of discovery instead of two. This also makes the tool usable by someone else.</p>
+<p class="muted">Until then, setting <code>discover_cargo = true</code> in your config gets the same result.</p>
+</article>
+
+<h2 id="t4">Reliability and tests</h2>
+<article>
+<div class="tag">4 · Medium · reproduced or confirmed in code</div>
+<h3>Nothing runs the checks automatically, and known defects have stayed open</h3>
+<ul>
+<li>There is no CI, and ruff and mypy are not in the <code>dev</code> dependency group.</li>
+<li><code>FilesScreen.action_toggle</code> (<code>screens.py:470</code>) overrides a Textual method, the same class of bug fixed earlier in the scan screen.</li>
+<li><code>service.py:152</code> has a type mismatch on <code>after</code>.</li>
+<li><code>scan --min-size</code> with a very large number crashes with <code>OverflowError</code> (<code>cli.py:35</code>).</li>
+<li>The uv dependency scan reads a whole directory into a list before checking its limits (<code>safety.py:184</code>).</li>
+<li><code>docs/project-status.md</code> still reports November results.</li>
+</ul>
+<p><strong>Fix:</strong> <code>uv add --dev ruff mypy</code>, then a workflow running tests, ruff, mypy and <code>uv build</code> on Python 3.11 and a current version, with Cargo installed so that integration test runs.</p>
+</article>
+
+<h2 id="t5">New feature</h2>
+<article>
+<div class="tag">5 · Feature</div>
+<h3>"Untouched projects" view with one-key selection</h3>
+<p><code>--older-than</code> measures the newest file inside the artifact. A project you edit daily looks stale if its dependencies were installed months ago. Virtualenvs and <code>node_modules</code> add up to about 11 GiB here, spread across more than 70 rows that you select one at a time.</p>
+<ul>
+<li>Show each project's last activity: newest of the last commit and the newest source file outside artifact folders.</li>
+<li>Filter on it, and group rows by project with a subtotal.</li>
+<li>Add a TUI key that selects all eligible rows currently shown. Keep the preview and typed <code>CLEAN</code> step, and keep nothing selected by default.</li>
+</ul>
+</article>
+
+<h2>Later</h2>
+<p><strong>uv prune:</strong> your 1.25 GiB uv cache is blocked by a symlink that leaves the cache. <code>uv cache prune</code> removes only unused entries and cached environments, so it could be offered as a gentler action. It still needs the check for outside environments that link into the cache, plus a check for running processes using cached environments.</p>
+<p><strong>Scan time:</strong> a full scan took 15 seconds. The TUI could show rows as each target is measured.</p>
+
+<h2>Not covered</h2>
+<p>No cleanup was run on your data. Windows behaviour was not tested. The 87 GiB of report-only items, mostly LM Studio (55.6) and JetBrains apps (19.2), is best managed in those applications.</p>
+</main>
+</body>
+</html>
