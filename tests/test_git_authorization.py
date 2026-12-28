@@ -158,6 +158,18 @@ class GitAuthorizationTests(unittest.TestCase):
         with self.assertRaisesRegex(TidyError, "worktree"):
             self.handler.check_layout(target)
 
+    def test_repository_fsmonitor_hook_is_not_run(self):
+        marker = self.home / "hook-ran"
+        hook = self.home / "hook.sh"
+        hook.write_text(f"#!/bin/sh\ntouch '{marker}'\n")
+        hook.chmod(0o755)
+        for kind in ("node_modules", "cargo"):
+            with self.subTest(kind=kind):
+                target = self.fixture(kind)
+                self.git(target.path.parent, "config", "core.fsmonitor", str(hook))
+                self.handler.check_layout(target)
+                self.assertFalse(marker.exists())
+
     def test_git_index_failure_is_rejected(self):
         target = self.fixture("node_modules")
         replies = [

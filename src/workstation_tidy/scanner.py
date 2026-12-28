@@ -267,9 +267,9 @@ def _measure_scandir(
 
 
 def _keeps_links(target: Target) -> bool:
-    # Project artifacts routinely contain symlinks (.bin shims, venv interpreters).
-    # The link itself is what gets removed; the destination stays put.
-    return target.kind in {"node_modules", "venv", "tool_cache", "frontend_cache"} or bool(
+    # Project artifacts and Cargo output routinely contain symlinks (.bin shims, venv
+    # interpreters, AppImage bundles). The link is removed; the destination stays put.
+    return target.kind in {"cargo", "node_modules", "venv", "tool_cache", "frontend_cache"} or bool(
         target.detail
     )
 

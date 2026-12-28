@@ -173,8 +173,9 @@ class Handler:
             "nextest",
         }
         for name in names - allowed:
-            # Rust target triples contain at least two hyphens.
-            if name.count("-") < 2 or not (path / name).is_dir():
+            # Rust target triples contain at least two hyphens; rust-analyzer writes flycheckN.
+            known = name.count("-") >= 2 or re.fullmatch(r"flycheck\d+", name)
+            if not known or not (path / name).is_dir():
                 raise TidyError("Unrecognized file in build output; preserve for review")
         if not ({".rustc_info.json", "CACHEDIR.TAG"} & names):
             raise TidyError("No Cargo output marker; generated contents cannot be verified")
@@ -233,9 +234,9 @@ class Handler:
             GIT_TERMINAL_PROMPT="0",
             GIT_LITERAL_PATHSPECS="1",
         )
-        repo = run_command(
-            [git, "-C", str(project), "rev-parse", "--show-toplevel"], cwd=project, env=env
-        )
+        # Repository-local core.fsmonitor names a program that ls-files would run.
+        inspect_git = [git, "-c", "core.fsmonitor=false", "-C", str(project)]
+        repo = run_command([*inspect_git, "rev-parse", "--show-toplevel"], cwd=project, env=env)
         if repo.returncode:
             raise TidyError("Project is not in an inspectable Git repository")
         root = Path(repo.stdout.removesuffix("\n"))
@@ -245,9 +246,7 @@ class Handler:
             raise TidyError("Cannot verify Git worktree root; cleanup blocked") from exc
         if not valid or not project.is_relative_to(root):
             raise TidyError("Git worktree does not contain the project; cleanup blocked")
-        tracked = run_command(
-            [git, "-C", str(project), "ls-files", "-z", "--", folder], cwd=project, env=env
-        )
+        tracked = run_command([*inspect_git, "ls-files", "-z", "--", folder], cwd=project, env=env)
         if tracked.returncode or tracked.stdout:
             raise TidyError("Tracked files or Git inspection failure; cleanup blocked")
 
