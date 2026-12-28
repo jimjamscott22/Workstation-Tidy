@@ -231,6 +231,37 @@ class SafetyTests(unittest.TestCase):
             self.handler.execute(candidate, self.handler.preview(target))
         self.assertEqual(outside.read_text(), "keep")
 
+    def test_cargo_output_symlinks_do_not_block_or_follow(self):
+        target = self.target("app/target", "cargo")
+        outside = self.home / "outside"
+        outside.mkdir()
+        (outside / "large").write_bytes(b"x" * 1_000_000)
+        (target.path / "linked-directory").symlink_to(outside, target_is_directory=True)
+        (target.path / "linked-file").symlink_to(outside / "large")
+        candidate = inspect(target)
+        self.assertTrue(candidate.eligible, candidate.reason)
+        self.assertEqual(candidate.size.logical_bytes, 0)
+
+    def test_cargo_accepts_only_numbered_flycheck_directories(self):
+        target = self.target("app/target", "cargo")
+        (target.path / "CACHEDIR.TAG").write_text("Signature: 8a477f597d28d172789f06886806bc55\n")
+        (target.path.parent / "Cargo.toml").write_text('[package]\nname="test"\nversion="0.1.0"')
+        subprocess.run(["git", "init", "-q", str(target.path.parent)], check=True)
+        (target.path / "flycheck0").mkdir()
+        (target.path / "flycheck12").mkdir()
+        self.handler.check_layout(target)
+        for name, is_directory in (
+            ("flycheck", True),
+            ("flycheck-notes", True),
+            ("flycheck1", False),
+        ):
+            with self.subTest(name=name):
+                extra = target.path / name
+                extra.mkdir() if is_directory else extra.write_text("keep")
+                with self.assertRaisesRegex(TidyError, "Unrecognized file"):
+                    self.handler.check_layout(target)
+                extra.rmdir() if is_directory else extra.unlink()
+
     def test_tracked_cargo_file_is_blocked(self):
         target = self.target("app/target", "cargo")
         (target.path / "CACHEDIR.TAG").write_text("Signature: 8a477f597d28d172789f06886806bc55\n")

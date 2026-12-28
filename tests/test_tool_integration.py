@@ -96,11 +96,17 @@ class ToolIntegrationTests(unittest.TestCase):
             "Signature: 8a477f597d28d172789f06886806bc55\n"
         )
         (project / "target/debug/fixture").write_text("compiled")
+        outside = self.home / "outside/keep"
+        outside.parent.mkdir()
+        outside.write_text("outside the build output")
+        (project / "target/debug/linked-directory").symlink_to(outside.parent)
+        (project / "target/debug/linked-file").symlink_to(outside)
         subprocess.run([shutil.which("git"), "init", "-q", str(project)], check=True)
         with patch.dict(os.environ, {"CARGO_HOME": str(self.home / ".cargo")}):
             self.execute("cargo", "app/target")
         self.assertEqual(source.read_text(), "pub fn fixture() {}\n")
         self.assertTrue(lock.exists())
+        self.assertEqual(outside.read_text(), "outside the build output")
 
 
 if __name__ == "__main__":
